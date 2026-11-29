@@ -11,6 +11,15 @@ the account reference:
     yorkshire_water:daily_cost_<account>            (GBP,    per day)
     yorkshire_water:monthly_consumption_<account>   (litres, per month)
     yorkshire_water:monthly_cost_<account>          (GBP,    per month)
+    yorkshire_water:daily_no_reading_<account>      (litres, marker per day)
+
+The last one (v3.3.0) marks the days Yorkshire Water itself reports as
+missing. Those days carry no consumption bucket (a transmission gap is
+not zero use), so on a chart a run of them looked exactly like the
+integration having stopped. The marker is a short bar (a tenth of a
+typical day) on each such day, to be charted beside the consumption so
+the gap reads as "Yorkshire Water has no reading", as their own site
+shows it. A day whose reading arrives later has its marker set to 0.
 
 Each bucket's `state` is that period's own total (charts use
 `stat_types: [state]`); `sum` is an absolute running cumulative from
@@ -55,6 +64,7 @@ if TYPE_CHECKING:
 _COST_UNIT = "GBP"
 _VOLUME_UNIT_CLASS = "volume"
 _LEDGER_VERSION = 1
+_MARKER_FLOOR_L = 10.0
 
 
 def _ledger_store(hass: HomeAssistant, entry_id: str) -> Store[dict[str, Any]]:
@@ -162,6 +172,53 @@ def _merge_daily(acct: dict[str, Any], property_data: PropertyData) -> None:
         _merge(daily, point.point_date.isoformat(), float(point.total_consumption_litres), cost)
 
 
+def _merge_no_reading(acct: dict[str, Any], property_data: PropertyData) -> None:
+    """Record the days YW reports as missing (1), and clear filled ones (0).
+
+    Run after `_merge_daily`. A statistics row cannot be removed, so a
+    day that later gets a real reading keeps its key with a 0 marker and
+    the re-import overwrites the bar with nothing.
+    """
+    daily = acct["daily"]
+    gaps = acct.setdefault("no_reading", {})
+    for point in property_data.daily_points:
+        if point.point_date is None:
+            continue
+        iso = point.point_date.isoformat()
+        missing = getattr(point, "is_missing", False) or point.total_consumption_litres is None
+        if missing and iso not in daily:
+            gaps[iso] = 1
+    for iso in gaps:
+        if iso in daily:
+            gaps[iso] = 0
+
+
+def _marker_litres(daily: dict[str, Any]) -> float:
+    """Height of the no-reading marker: a tenth of a typical recent day."""
+    recent: list[float] = []
+    for _iso, values in sorted(daily.items())[-30:]:
+        try:
+            recent.append(float(values[0]))
+        except (TypeError, ValueError, IndexError):
+            continue
+    if not recent:
+        return _MARKER_FLOOR_L
+    recent.sort()
+    return max(_MARKER_FLOOR_L, round(recent[len(recent) // 2] * 0.1))
+
+
+def _no_reading_series(acct: dict[str, Any]) -> list[tuple[Any, float]]:
+    """Sorted (start, marker) series for the no-reading statistic."""
+    marker = _marker_litres(acct["daily"])
+    out: list[tuple[Any, float]] = []
+    for iso, flag in sorted(acct.get("no_reading", {}).items()):
+        try:
+            out.append((_day_start(date.fromisoformat(iso)), marker if flag else 0.0))
+        except (ValueError, TypeError):
+            continue
+    return out
+
+
 def _merge_monthly(acct: dict[str, Any], property_data: PropertyData) -> None:
     """Fold the yearly-consumption monthly breakdowns into the ledger.
 
@@ -242,7 +299,11 @@ async def async_import_property_statistics(
     if not isinstance(acct.get("monthly"), dict):
         acct["monthly"] = {}
 
+    if not isinstance(acct.get("no_reading"), dict):
+        acct["no_reading"] = {}
+
     _merge_daily(acct, property_data)
+    _merge_no_reading(acct, property_data)
     _merge_monthly(acct, property_data)
     await store.async_save(ledger)
 
@@ -259,6 +320,13 @@ async def async_import_property_statistics(
         "Yorkshire Water daily cost",
         _COST_UNIT,
         _series(acct["daily"], 1),
+    )
+    _emit(
+        hass,
+        f"{DOMAIN}:daily_no_reading_{ref}",
+        "Yorkshire Water no reading",
+        UnitOfVolume.LITERS,
+        _no_reading_series(acct),
     )
     n_mc = _emit(
         hass,

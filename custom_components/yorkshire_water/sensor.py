@@ -122,6 +122,45 @@ def _has_daily(data: PropertyData) -> bool:
     return data.meter_status is MeterStatus.LIVE and _latest_point(data) is not None
 
 
+def _no_reading_dates(data: PropertyData) -> list[date]:
+    """Days in the fetched window that YW itself reports as missing."""
+    return [
+        p.point_date
+        for p in _sorted_dated_points(data)
+        if getattr(p, "is_missing", False) or p.total_consumption_litres is None
+    ]
+
+
+def _days_without_reading(data: PropertyData) -> int:
+    return len(_no_reading_dates(data))
+
+
+def _date_ranges(days: list[date]) -> str:
+    """Render consecutive days as '16-25 Nov, 3 Dec'."""
+    if not days:
+        return ""
+    runs: list[list[date]] = []
+    for day in days:
+        if runs and (day - runs[-1][-1]).days == 1:
+            runs[-1].append(day)
+        else:
+            runs.append([day])
+    parts: list[str] = []
+    for run in runs:
+        first, last = run[0], run[-1]
+        if first == last:
+            parts.append(f"{first.day} {first:%b}")
+        elif first.month == last.month:
+            parts.append(f"{first.day}-{last.day} {last:%b}")
+        else:
+            parts.append(f"{first.day} {first:%b}-{last.day} {last:%b}")
+    return ", ".join(parts)
+
+
+def _has_daily_window(data: PropertyData) -> bool:
+    return data.meter_status is MeterStatus.LIVE and bool(_sorted_dated_points(data))
+
+
 def _meter_reference(data: PropertyData) -> str | None:
     if data.meter_details is None:
         return None
@@ -224,6 +263,18 @@ SENSORS: tuple[YorkshireWaterSensorEntityDescription, ...] = (
         value_fn=_latest_daily_consumption,
         available_fn=_has_daily,
         entity_category=EntityCategory.DIAGNOSTIC,
+    ),
+    # v3.3.0: days in the fetched window (about a month) that Yorkshire
+    # Water reports as missing. Without it a run of such days looked
+    # like the integration had stopped.
+    YorkshireWaterSensorEntityDescription(
+        key="days_without_reading",
+        name="Days without a reading",
+        icon="mdi:calendar-remove",
+        native_unit_of_measurement="d",
+        suggested_display_precision=0,
+        value_fn=_days_without_reading,
+        available_fn=_has_daily_window,
     ),
     # Month-to-date and year-to-date totals are genuine current values
     # (from /your-usage and /yearly-consumption). No state_class: the
@@ -522,6 +573,14 @@ class YorkshireWaterSensor(YorkshireWaterEntity, SensorEntity):
                 attrs["yw_latest_data_date"] = (
                     snapshot.current_consumption.latest_data_date.isoformat()
                 )
+        if self.entity_description.key == "days_without_reading":
+            gaps = _no_reading_dates(snapshot)
+            points = _sorted_dated_points(snapshot)
+            attrs["dates"] = [day.isoformat() for day in gaps]
+            attrs["ranges"] = _date_ranges(gaps)
+            if points:
+                attrs["window_start"] = points[0].point_date.isoformat()
+                attrs["window_end"] = points[-1].point_date.isoformat()
         attrs[ATTR_LAST_UPDATED] = datetime.now(UTC).isoformat()
         return attrs
 

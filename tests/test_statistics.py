@@ -174,3 +174,62 @@ async def test_previous_year_completes_december(hass: HomeAssistant) -> None:
     monthly = store.data[ACCOUNT]["monthly"]
     assert monthly["2026-12-01"] == [24000.0, 108.0]
     assert monthly["2027-01-01"] == [1500.0, 7.0]
+
+
+async def test_missing_days_get_a_no_reading_marker(hass: HomeAssistant) -> None:
+    """v3.3.0: a day YW reports as missing has no consumption bucket but
+    does get a marker, so a gap doesn't look like the integration stopped."""
+    store = _MemoryStore()
+    emitted: dict[str, list[dict[str, Any]]] = {}
+
+    def capture(_hass, meta, stats):
+        emitted[meta["statistic_id"]] = list(stats)
+
+    d0 = date(2026, 11, 14)
+    points = [
+        _point(d0, 600),
+        _point(d0 + timedelta(days=1), 600),
+        _point(d0 + timedelta(days=2), 0, missing=True),
+        _point(d0 + timedelta(days=3), 0, missing=True),
+        _point(d0 + timedelta(days=4), 700),
+    ]
+    with patch(_STORE_PATCH, return_value=store), patch(_STAT_PATCH, side_effect=capture):
+        await async_import_property_statistics(hass, "e1", _data(points))
+
+    assert len(emitted[f"{DOMAIN}:daily_consumption_{ACCOUNT}"]) == 3   # no zero days
+    marks = emitted[f"{DOMAIN}:daily_no_reading_{ACCOUNT}"]
+    assert [row["state"] for row in marks] == [60.0, 60.0]              # a tenth of a typical day
+    assert set(store.data[ACCOUNT]["no_reading"]) == {"2026-11-16", "2026-11-17"}
+
+
+async def test_a_late_reading_clears_its_marker(hass: HomeAssistant) -> None:
+    """A missing day that YW fills in later: the bar appears, the marker goes to 0."""
+    store = _MemoryStore()
+    emitted: dict[str, list[dict[str, Any]]] = {}
+
+    def capture(_hass, meta, stats):
+        emitted[meta["statistic_id"]] = list(stats)
+
+    d0 = date(2026, 11, 14)
+    with patch(_STORE_PATCH, return_value=store), patch(_STAT_PATCH, side_effect=capture):
+        await async_import_property_statistics(
+            hass, "e1", _data([_point(d0, 600), _point(d0 + timedelta(days=1), 0, missing=True)]),
+        )
+        await async_import_property_statistics(
+            hass, "e1", _data([_point(d0, 600), _point(d0 + timedelta(days=1), 550)]),
+        )
+
+    assert [r["state"] for r in emitted[f"{DOMAIN}:daily_no_reading_{ACCOUNT}"]] == [0.0]
+    assert len(emitted[f"{DOMAIN}:daily_consumption_{ACCOUNT}"]) == 2
+
+
+async def test_no_marker_statistic_without_gaps(hass: HomeAssistant) -> None:
+    store = _MemoryStore()
+    emitted: dict[str, list[dict[str, Any]]] = {}
+
+    def capture(_hass, meta, stats):
+        emitted[meta["statistic_id"]] = list(stats)
+
+    with patch(_STORE_PATCH, return_value=store), patch(_STAT_PATCH, side_effect=capture):
+        await async_import_property_statistics(hass, "e1", _data([_point(date(2026, 11, 14), 600)]))
+    assert f"{DOMAIN}:daily_no_reading_{ACCOUNT}" not in emitted

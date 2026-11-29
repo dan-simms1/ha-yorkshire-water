@@ -335,3 +335,17 @@ accounts that you own.
 ## Licence
 
 MIT. See [LICENSE](LICENSE).
+
+## Days Yorkshire Water has no reading for (v3.3.0)
+
+A smart meter sometimes fails to report for days at a time. Yorkshire Water's
+own site shows those days as empty. This integration never records them as
+zero use, so on a chart they used to look as if the integration had stopped.
+
+- **`sensor.<account>_days_without_reading`**: how many days in the fetched
+  window (about a month) Yorkshire Water reports as missing, with `dates` and
+  a readable `ranges` attribute (for example `16-25 Nov`).
+- **`yorkshire_water:daily_no_reading_<account>`**: a statistic with a short
+  marker bar (a tenth of a typical day) on each such day. Chart it beside the
+  daily consumption, as the example dashboard does. If Yorkshire Water fills a
+  day in later, its marker goes to zero and the real bar appears.

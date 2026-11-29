@@ -568,3 +568,35 @@ async def test_this_month_unavailable_before_yw_publishes_it(
     month = hass.states.get(f"sensor.{PROPERTY_SLUG}_consumption_this_month")
     assert month is not None
     assert month.state == STATE_UNAVAILABLE
+
+
+def test_date_ranges_render_runs_compactly() -> None:
+    """v3.3.0: the days-without-a-reading sensor's `ranges` attribute."""
+    from datetime import date
+
+    from custom_components.yorkshire_water.sensor import _date_ranges
+
+    days = [date(2026, 11, d) for d in range(16, 26)]
+    days += [date(2026, 11, 28), date(2026, 11, 30), date(2026, 12, 1)]
+    assert _date_ranges(days) == "16-25 Nov, 28 Nov, 30 Nov-1 Dec"
+    assert _date_ranges([]) == ""
+
+
+def test_days_without_reading_counts_missing_flagged_points() -> None:
+    from datetime import date
+    from types import SimpleNamespace
+
+    from custom_components.yorkshire_water.sensor import _days_without_reading, _no_reading_dates
+
+    def pt(day, missing, litres):
+        return SimpleNamespace(point_date=day, is_missing=missing, total_consumption_litres=litres)
+
+    pts = [
+        pt(date(2026, 11, 15), False, 599),
+        pt(date(2026, 11, 16), True, 0),
+        pt(date(2026, 11, 17), False, None),
+        pt(None, True, 0),
+    ]
+    data = SimpleNamespace(daily_points=pts)
+    assert _days_without_reading(data) == 2
+    assert _no_reading_dates(data) == [date(2026, 11, 16), date(2026, 11, 17)]

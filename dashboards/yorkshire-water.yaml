@@ -146,12 +146,23 @@ views:
     - type: statistics-graph
       title: Daily consumption
       entities:
-      - yorkshire_water:daily_consumption_1234567890123456
+      - entity: yorkshire_water:daily_consumption_1234567890123456
+        name: Water used
+      - entity: yorkshire_water:daily_no_reading_1234567890123456
+        name: No reading from Yorkshire Water
       period: day
       stat_types:
       - state
       chart_type: bar
       days_to_show: 30
+    - type: markdown
+      text_only: true
+      content: >-
+        {% set e = 'sensor.1234567890123456_days_without_reading' %}
+        {% if states(e) | int(0) > 0 %}Yorkshire Water has no reading for
+        **{{ state_attr(e, 'ranges') }}** ({{ states(e) }} days). The short
+        bars mark those days; the meter didn't report, the integration is working.
+        {% endif %}
     - type: statistics-graph
       title: Daily cost
       entities:
