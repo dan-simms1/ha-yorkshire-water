@@ -349,3 +349,11 @@ zero use, so on a chart they used to look as if the integration had stopped.
   marker bar (a tenth of a typical day) on each such day. Chart it beside the
   daily consumption, as the example dashboard does. If Yorkshire Water fills a
   day in later, its marker goes to zero and the real bar appears.
+
+
+## The first days of a month (v3.3.1)
+
+Yorkshire Water publishes readings one to six days late, so at the start of a
+month it has nothing for that month yet. The "this month" sensors then read
+**0** (attribute `awaiting_first_reading: true`) until the first reading
+arrives. They are only unavailable when the yearly feed itself has failed.

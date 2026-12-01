@@ -109,9 +109,31 @@ def _current_month(data: PropertyData) -> UsagePeriod | None:
     return None
 
 
+def _awaiting_month(data: PropertyData) -> bool:
+    """YW's feed works but has nothing for this calendar month yet.
+
+    Readings arrive one to six days late, so this is the first days of
+    every month. v3.3.1: the "this month" sensors then read 0 rather than
+    going unavailable, which looked like a fault on the dashboard. Still
+    unavailable when there is no yearly data at all (the feed failed).
+    """
+    if data.meter_status is not MeterStatus.LIVE or _current_month(data) is not None:
+        return False
+    return data.yearly_consumption is not None or data.previous_yearly_consumption is not None
+
+
 def _has_usage(data: PropertyData) -> bool:
-    """Available when YW has published figures for the current month."""
-    return data.meter_status is MeterStatus.LIVE and _current_month(data) is not None
+    """Available with this month's figures, or 0 while awaiting the first."""
+    if data.meter_status is not MeterStatus.LIVE:
+        return False
+    return _current_month(data) is not None or _awaiting_month(data)
+
+
+def _month_value(data: PropertyData, attr: str) -> float | None:
+    month = _current_month(data)
+    if month is not None:
+        return getattr(month, attr)
+    return 0.0 if _awaiting_month(data) else None
 
 
 def _has_yearly(data: PropertyData) -> bool:
@@ -207,23 +229,27 @@ def _latest_daily_consumption(data: PropertyData) -> float | None:
 
 
 def _this_month_consumption(data: PropertyData) -> float | None:
-    month = _current_month(data)
-    return month.total_consumption_litres if month else None
+    return _month_value(data, "total_consumption_litres")
 
 
 def _this_month_clean_cost(data: PropertyData) -> float | None:
-    month = _current_month(data)
-    return month.clean_water_cost if month else None
+    return _month_value(data, "clean_water_cost")
 
 
 def _this_month_sewerage_cost(data: PropertyData) -> float | None:
-    month = _current_month(data)
-    return month.sewerage_cost if month else None
+    return _month_value(data, "sewerage_cost")
 
 
 def _this_month_total_cost(data: PropertyData) -> float | None:
-    month = _current_month(data)
-    return month.total_cost_including_sewerage if month else None
+    return _month_value(data, "total_cost_including_sewerage")
+
+
+_THIS_MONTH_FNS = (
+    _this_month_consumption,
+    _this_month_clean_cost,
+    _this_month_sewerage_cost,
+    _this_month_total_cost,
+)
 
 
 def _ytd_consumption(data: PropertyData) -> float | None:
@@ -573,6 +599,8 @@ class YorkshireWaterSensor(YorkshireWaterEntity, SensorEntity):
                 attrs["yw_latest_data_date"] = (
                     snapshot.current_consumption.latest_data_date.isoformat()
                 )
+        if self.entity_description.value_fn in _THIS_MONTH_FNS:
+            attrs["awaiting_first_reading"] = _awaiting_month(snapshot)
         if self.entity_description.key == "days_without_reading":
             gaps = _no_reading_dates(snapshot)
             points = _sorted_dated_points(snapshot)

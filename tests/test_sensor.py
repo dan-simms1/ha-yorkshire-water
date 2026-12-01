@@ -543,11 +543,12 @@ async def test_clear_deprecated_statistics_keeps_flow_rate(
     assert not any("continuous_flow_rate" in sid for sid in cleared)
 
 
-async def test_this_month_unavailable_before_yw_publishes_it(
+async def test_this_month_reads_zero_before_yw_publishes_it(
     hass: HomeAssistant,
     mock_client_live: MagicMock,
 ) -> None:
-    """Early in a month YW has nothing for it yet. Do not show last month."""
+    """Early in a month YW has nothing for it yet. Do not show last month;
+    v3.3.1: read 0 (awaiting the first reading), not unavailable."""
     from homeassistant.util import dt as dt_util
     from pyyorkshirewater import YearlyConsumption
 
@@ -560,6 +561,26 @@ async def test_this_month_unavailable_before_yw_publishes_it(
             {"month": f"{other:02d}", "totalConsumptionLitres": "23665"},
         ],
     })
+
+    entry = _entry(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+
+    month = hass.states.get(f"sensor.{PROPERTY_SLUG}_consumption_this_month")
+    assert month is not None
+    assert float(month.state) == 0.0
+    assert month.attributes["awaiting_first_reading"] is True
+    cost = hass.states.get(f"sensor.{PROPERTY_SLUG}_cost_this_month_total")
+    assert cost is not None
+    assert float(cost.state) == 0.0
+
+
+async def test_this_month_stays_unavailable_without_any_yearly_data(
+    hass: HomeAssistant,
+    mock_client_live: MagicMock,
+) -> None:
+    """A failed yearly feed is not 'nothing used yet': still unavailable."""
+    mock_client_live.get_yearly_consumption.return_value = None
 
     entry = _entry(hass)
     assert await hass.config_entries.async_setup(entry.entry_id)
